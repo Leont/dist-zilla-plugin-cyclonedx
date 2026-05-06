@@ -121,8 +121,13 @@ my sub make_metadata($meta) {
 }
 
 sub gather_files($self) {
+	my @plugins  = $self->zilla->plugins_with(-CycloneDXSource)->@*;
 	my $metadata = make_metadata($self->zilla->distmeta);
 	my $bom      = SBOM::CycloneDX->new(metadata => $metadata);
+
+	for my $plugin (@plugins) {
+		$plugin->add_to_bom($bom);
+	}
 
 	if (my @errors = $bom->validate) {
 		croak "Errors found in BOM: @errors";
