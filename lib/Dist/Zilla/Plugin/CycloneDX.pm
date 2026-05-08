@@ -21,7 +21,8 @@ use SBOM::CycloneDX::License;
 use SBOM::CycloneDX::Metadata;
 use SBOM::CycloneDX::Metadata::Lifecycle;
 use SBOM::CycloneDX::OrganizationalContact;
-use SBOM::CycloneDX::Util qw/cpan_meta_to_spdx_license/;
+use SBOM::CycloneDX::Tools;
+use SBOM::CycloneDX::Util qw/cpan_meta_to_spdx_license cyclonedx_component/;
 
 has filename => (
 	is      => 'ro',
@@ -44,8 +45,8 @@ my %simple_resource = (
 	x_wiki         => 'documentation',
 );
 
-my sub make_externs($resources) {
-	my @externs;
+my sub make_externs($module, $resources) {
+	my @externs = SBOM::CycloneDX::ExternalReference->new(type => 'documentation', url => "https://metacpan.org/pod/$module");
 	if (my $tracker = $resources->{bugtracker}{web}) {
 		push @externs, SBOM::CycloneDX::ExternalReference->new(type => 'issue-tracker', url => $tracker);
 	}
@@ -76,7 +77,8 @@ sub make_purl($name, $version) {
 my sub make_root_component($meta) {
 	my $purl    = make_purl($meta->{name}, $meta->{version});
 	my $bom_ref = sprintf '%s@%s', $meta->{name}, $meta->{version};
-	my @externs = make_externs($meta->{resources});
+	my $module  = $meta->{name} =~ s/-/::/gr;
+	my @externs = make_externs($module, $meta->{resources});
 
 	return SBOM::CycloneDX::Component->new(
 		type                => 'library',
@@ -104,12 +106,48 @@ my sub make_licenses($meta) {
 	}
 }
 
-my sub make_metadata($meta) {
+my %self_resources = (
+	bugtracker => {
+		web    => 'https://github.com/Leont/dist-zilla-plugin-cyclonedx/issues',
+	},
+	repository => {
+		web    => 'https://github.com/Leont/dist-zilla-plugin-cyclonedx',
+	},
+	x_IRC      => 'irc://irc.perl.org/#distzilla',
+);
+
+my sub make_tool_component($module, $dist, $resources = {}) {
+	my @externs = make_externs($module, $resources);
+	my $version = $module->VERSION;
+	my %args = (
+		type                => 'library',
+		group               => 'CPAN',
+		name                => $dist,
+		external_references => \@externs,
+	);
+	if ($version) {
+		$args{version} = $version;
+		$args{purl}    = make_purl($dist, $version);
+	}
+	return SBOM::CycloneDX::Component->new(%args);
+}
+
+my sub make_tools($plugins) {
+	my $distname = __PACKAGE__ =~ s/::/-/gr;
+	my @tools = make_tool_component(__PACKAGE__, $distname, \%self_resources);
+	push @tools, map { make_tool_component(ref($_), $_->cyclonedx_dist, $_->cyclonedx_resources) } $plugins->@*;
+	push @tools, cyclonedx_component;
+
+	return SBOM::CycloneDX::Tools->new(components => \@tools);
+}
+
+my sub make_metadata($meta, $plugins) {
 	my $component = make_root_component($meta);
 	my @authors   = map { to_organization($_) } $meta->{author}->@*;
 	my $timestamp = SBOM::CycloneDX::Timestamp->new($ENV{TIMESTAMP} // scalar gmtime);
 	my @licenses  = make_licenses($meta);
 	my @lifecycle = SBOM::CycloneDX::Metadata::Lifecycle->new(phase => 'pre-build');
+	my $tools     = make_tools($plugins);
 
 	return SBOM::CycloneDX::Metadata->new(
 		component  => $component,
@@ -117,12 +155,13 @@ my sub make_metadata($meta) {
 		timestamp  => $timestamp,
 		licenses   => \@licenses,
 		lifecycles => \@lifecycle,
+		tools      => $tools,
 	);
 }
 
 sub gather_files($self) {
 	my @plugins  = $self->zilla->plugins_with(-CycloneDXSource)->@*;
-	my $metadata = make_metadata($self->zilla->distmeta);
+	my $metadata = make_metadata($self->zilla->distmeta, \@plugins);
 	my $bom      = SBOM::CycloneDX->new(metadata => $metadata);
 
 	for my $plugin (@plugins) {
