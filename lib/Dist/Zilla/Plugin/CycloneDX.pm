@@ -168,6 +168,7 @@ sub gather_files($self) {
 		$plugin->add_to_bom($bom);
 	}
 
+	local $SIG{__WARN__} = sub { warn $_[0] unless $_[0] =~ /Net::IDN::Encode/ };
 	if (my @errors = $bom->validate) {
 		croak "Errors found in BOM: @errors";
 	}
