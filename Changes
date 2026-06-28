@@ -1,4 +1,6 @@
 Revision history for Dist-Zilla-Plugin-CycloneDX
 
 {{$NEXT}}
+
+0.001     2026-06-28 23:44:37+02:00 Europe/Brussels
           - Initial release
